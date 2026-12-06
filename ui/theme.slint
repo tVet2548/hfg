@@ -1,0 +1,50 @@
+export global LiteTheme {
+    out property <color> bg_canvas: #0F141D;
+    out property <color> bg_surface: #161D2A;
+    out property <color> bg_elevated: #1D2636;
+    out property <color> border_subtle: #283347;
+    out property <color> text_primary: #F1F5F9;
+    out property <color> text_muted: #94A3B8;
+    out property <color> accent: #3B82F6;
+    out property <color> accent_hover: #2563EB;
+    out property <color> ok_green: #16A34A;
+    out property <color> warn_amber: #D97706;
+    out property <color> err_red: #DC2626;
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    min-width: 96px;
+    border-radius: 6px;
+    background: !enabled ? #252E3E
+        : danger ? (touch.has-hover ? #B91C1C : LiteTheme.err_red)
+        : primary ? (touch.has-hover ? LiteTheme.accent_hover : LiteTheme.accent)
+        : (touch.has-hover ? #263247 : LiteTheme.bg_elevated);
+    border-width: primary || danger ? 0px : 1px;
+    border-color: LiteTheme.border_subtle;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: enabled ? LiteTheme.text_primary : LiteTheme.text_muted;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

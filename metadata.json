@@ -1,0 +1,6 @@
+{
+  "name": "LiteDroid",
+  "description": "Lightweight Windows Android Emulator built with Rust, Slint UI, and AOSP Engine — featuring First-Run Resilience, Hardware Auto-Adapt, Multi-Instance Manager, and Pixel Experience.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

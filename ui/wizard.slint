@@ -1,0 +1,118 @@
+import { LiteTheme, ActionButton } from "theme.slint";
+
+export component FirstRunWizard inherits Window {
+    title: "LiteDroid — First-Time Setup";
+    preferred-width: 720px;
+    preferred-height: 480px;
+    background: LiteTheme.bg_canvas;
+
+    in property <string> hardware_summary: "Probing CPU, Hypervisor & GPU...";
+    in property <string> recommended_mode: "Balanced · WHPX + angle_indirect";
+    in property <string> current_step_label: "Ready to download Android SDK & System Image";
+    in property <float> download_progress: 0.0;
+    in property <bool> is_downloading: false;
+    in property <bool> setup_complete: false;
+    in-out property <bool> install_android_9: false;
+    in-out property <bool> install_android_12: true;
+
+    callback start_setup();
+    callback skip_to_manager();
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 18px;
+
+        Text {
+            text: "LiteDroid First-Time Setup";
+            color: LiteTheme.text_primary;
+            font-size: 22px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: "Zero-crash initialization complete. Missing config/logs/SDK folders were created automatically.";
+            color: LiteTheme.text_muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: LiteTheme.bg_surface;
+            border-width: 1px;
+            border-color: LiteTheme.border_subtle;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text {
+                    text: "Detected Hardware Profile";
+                    color: LiteTheme.text_primary;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.hardware_summary;
+                    color: LiteTheme.text_muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Recommended Backend: " + root.recommended_mode;
+                    color: LiteTheme.accent;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+            }
+        }
+
+        Rectangle {
+            background: LiteTheme.bg_surface;
+            border-width: 1px;
+            border-color: LiteTheme.border_subtle;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text {
+                    text: "SDK & Google System Image Setup (SHA-256 Verified · Resumable)";
+                    color: LiteTheme.text_primary;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.current_step_label;
+                    color: LiteTheme.text_muted;
+                    font-size: 12px;
+                }
+                Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: LiteTheme.bg_elevated;
+                    Rectangle {
+                        x: 0;
+                        y: 0;
+                        height: 8px;
+                        border-radius: 4px;
+                        width: parent.width * root.download_progress;
+                        background: root.setup_complete ? LiteTheme.ok_green : LiteTheme.accent;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 12px;
+            ActionButton {
+                label: "Open Manager";
+                clicked => { root.skip_to_manager(); }
+            }
+            ActionButton {
+                label: root.is_downloading ? "Downloading..." : "Download SDK & Initialize";
+                primary: true;
+                enabled: !root.is_downloading;
+                clicked => { root.start_setup(); }
+            }
+        }
+    }
+}

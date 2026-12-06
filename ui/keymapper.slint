@@ -1,0 +1,43 @@
+import { LiteTheme } from "theme.slint";
+
+export struct KeyBindingItem {
+    id: string,
+    key_label: string,
+    x_ratio: float,
+    y_ratio: float,
+    kind: string, // "dpad" | "tap" | "aim"
+}
+
+export component KeymapperOverlay inherits Rectangle {
+    in property <bool> visible_overlay: false;
+    in property <[KeyBindingItem]> bindings;
+    callback add_binding_at(float, float);
+
+    if visible_overlay : Rectangle {
+        background: #00000044;
+        for b in root.bindings : Rectangle {
+            x: parent.width * b.x_ratio - 20px;
+            y: parent.height * b.y_ratio - 20px;
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: #2563EBCC;
+            border-width: 2px;
+            border-color: #FFFFFF;
+            Text {
+                text: b.key_label;
+                color: #FFFFFF;
+                font-size: 12px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        TouchArea {
+            clicked => {
+                root.add_binding_at(self.mouse-x / parent.width, self.mouse-y / parent.height);
+            }
+        }
+    }
+}

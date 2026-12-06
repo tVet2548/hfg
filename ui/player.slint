@@ -1,0 +1,133 @@
+import { LiteTheme } from "theme.slint";
+import { KeymapperOverlay, KeyBindingItem } from "keymapper.slint";
+
+component SideToolButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 6px;
+    background: active ? LiteTheme.accent : (touch.has-hover ? LiteTheme.bg_elevated : transparent);
+
+    Text {
+        text: root.label;
+        color: LiteTheme.text_primary;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlayerWindow inherits Window {
+    title: "LiteDroid Player";
+    preferred-width: 1020px;
+    preferred-height: 620px;
+    background: LiteTheme.bg_canvas;
+
+    in property <string> instance_name: "Pixel 8 (Android 12)";
+    in property <string> backend_info: "WHPX · angle_indirect";
+    in property <bool> is_landscape: true;
+    in property <bool> eco_mode: false;
+    in property <bool> sync_mode: false;
+    in property <bool> keymap_visible: false;
+    in property <bool> recording: false;
+    in property <[KeyBindingItem]> keybindings;
+
+    callback action_home();
+    callback action_back();
+    callback action_recents();
+    callback action_vol_up();
+    callback action_vol_down();
+    callback action_rotate();
+    callback action_screenshot();
+    callback action_record_toggle();
+    callback action_keymap_toggle();
+    callback action_sync_toggle();
+    callback action_eco_toggle();
+    callback action_boss_key();
+    callback viewport_resized(int, int);
+    callback add_key_binding(float, float);
+
+    HorizontalLayout {
+        // Embedded AOSP HWND Surface Host
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Rectangle {
+                height: 32px;
+                background: LiteTheme.bg_surface;
+                border-width: 1px;
+                border-color: LiteTheme.border_subtle;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.instance_name + "  ·  " + root.backend_info;
+                        color: LiteTheme.text_muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Native HWND cut-out region where SetParent() embeds the AOSP surface
+            viewport_host := Rectangle {
+                vertical-stretch: 1;
+                background: #000000;
+                KeymapperOverlay {
+                    visible_overlay: root.keymap_visible;
+                    bindings: root.keybindings;
+                    add_binding_at(x, y) => { root.add_key_binding(x, y); }
+                }
+            }
+        }
+
+        // Right Side Toolbar (MuMu / LDPlayer style)
+        Rectangle {
+            width: 74px;
+            background: LiteTheme.bg_surface;
+            border-width: 1px;
+            border-color: LiteTheme.border_subtle;
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                SideToolButton { label: "Home"; clicked => { root.action_home(); } }
+                SideToolButton { label: "Back"; clicked => { root.action_back(); } }
+                SideToolButton { label: "Recents"; clicked => { root.action_recents(); } }
+                SideToolButton { label: "Vol +"; clicked => { root.action_vol_up(); } }
+                SideToolButton { label: "Vol -"; clicked => { root.action_vol_down(); } }
+                SideToolButton { label: "Rotate"; clicked => { root.action_rotate(); } }
+                SideToolButton { label: "Shot"; clicked => { root.action_screenshot(); } }
+                SideToolButton {
+                    label: root.recording ? "Stop" : "Rec";
+                    active: root.recording;
+                    clicked => { root.action_record_toggle(); }
+                }
+                SideToolButton {
+                    label: "Keymap";
+                    active: root.keymap_visible;
+                    clicked => { root.action_keymap_toggle(); }
+                }
+                SideToolButton {
+                    label: "Sync";
+                    active: root.sync_mode;
+                    clicked => { root.action_sync_toggle(); }
+                }
+                SideToolButton {
+                    label: "Eco";
+                    active: root.eco_mode;
+                    clicked => { root.action_eco_toggle(); }
+                }
+                Rectangle { vertical-stretch: 1; }
+                SideToolButton { label: "Boss"; clicked => { root.action_boss_key(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "litedroid-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "LiteDroidManager"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+litedroid-core = { path = "../litedroid-core" }
+rfd = "0.15"
+slint.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

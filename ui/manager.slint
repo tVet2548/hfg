@@ -1,0 +1,246 @@
+import { LiteTheme, ActionButton } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct InstanceRow {
+    id: string,
+    name: string,
+    android_label: string,
+    spec_label: string,
+    disk_label: string,
+    is_running: bool,
+    is_linked_clone: bool,
+}
+
+export struct PackageRow {
+    id: string,
+    name: string,
+    target_android: string,
+    description: string,
+    source_label: string,
+}
+
+export component ManagerWindow inherits Window {
+    title: "LiteDroid Manager";
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    background: LiteTheme.bg_canvas;
+
+    in property <[InstanceRow]> instances;
+    in property <[PackageRow]> packages;
+    in property <string> hardware_summary: "Intel/AMD · WHPX · angle_indirect";
+    in property <string> run_mode_label: "Portable Mode (./data)";
+    in property <string> status_message: "";
+    in-out property <int> active_tab: 0; // 0: Instances, 1: Packages, 2: Hardware
+
+    callback create_android9();
+    callback create_android12();
+    callback start_instance(string);
+    callback clone_instance(string);
+    callback backup_instance(string);
+    callback delete_instance(string);
+    callback start_all();
+    callback install_registry_package(string);
+    callback install_local_package();
+    callback refresh_packages_manifest();
+    callback apply_hardware_preset(string);
+
+    HorizontalLayout {
+        // Left Sidebar
+        Rectangle {
+            width: 230px;
+            background: LiteTheme.bg_surface;
+            border-width: 1px;
+            border-color: LiteTheme.border_subtle;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                Text {
+                    text: "LiteDroid";
+                    color: LiteTheme.text_primary;
+                    font-size: 20px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: root.run_mode_label;
+                    color: LiteTheme.text_muted;
+                    font-size: 12px;
+                }
+                Rectangle { height: 12px; }
+
+                ActionButton {
+                    label: "Multi-Instance";
+                    primary: root.active_tab == 0;
+                    clicked => { root.active_tab = 0; }
+                }
+                ActionButton {
+                    label: "Additional Packages";
+                    primary: root.active_tab == 1;
+                    clicked => { root.active_tab = 1; }
+                }
+                ActionButton {
+                    label: "Hardware Auto-Adapt";
+                    primary: root.active_tab == 2;
+                    clicked => { root.active_tab = 2; }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: root.hardware_summary;
+                    color: LiteTheme.text_muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Main Content
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: root.active_tab == 0 ? "Android Instances"
+                        : root.active_tab == 1 ? "Additional Packages (config/packages.json)"
+                        : "Hardware Auto-Adapt & Fallback";
+                    color: LiteTheme.text_primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.active_tab == 0 : HorizontalLayout {
+                    spacing: 8px;
+                    ActionButton { label: "+ Android 9"; clicked => { root.create_android9(); } }
+                    ActionButton { label: "+ Android 12"; primary: true; clicked => { root.create_android12(); } }
+                    ActionButton { label: "Start All"; clicked => { root.start_all(); } }
+                }
+                if root.active_tab == 1 : HorizontalLayout {
+                    spacing: 8px;
+                    ActionButton { label: "Refresh Manifest"; clicked => { root.refresh_packages_manifest(); } }
+                    ActionButton { label: "Install Local .zip / .apk"; primary: true; clicked => { root.install_local_package(); } }
+                }
+            }
+
+            if root.status_message != "" : Rectangle {
+                height: 36px;
+                background: LiteTheme.bg_elevated;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: LiteTheme.border_subtle;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.status_message;
+                        color: LiteTheme.text_primary;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.active_tab == 0 : ScrollView {
+                VerticalLayout {
+                    spacing: 10px;
+                    for inst in root.instances : Rectangle {
+                        height: 68px;
+                        background: LiteTheme.bg_surface;
+                        border-width: 1px;
+                        border-color: LiteTheme.border_subtle;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: inst.name + (inst.is_linked_clone ? " (Linked Clone)" : "");
+                                    color: LiteTheme.text_primary;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: inst.android_label + " · " + inst.spec_label + " · " + inst.disk_label;
+                                    color: LiteTheme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                ActionButton {
+                                    label: inst.is_running ? "Running" : "Start";
+                                    primary: !inst.is_running;
+                                    clicked => { root.start_instance(inst.id); }
+                                }
+                                ActionButton { label: "Clone"; clicked => { root.clone_instance(inst.id); } }
+                                ActionButton { label: "Backup"; clicked => { root.backup_instance(inst.id); } }
+                                ActionButton { label: "Delete"; danger: true; clicked => { root.delete_instance(inst.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.active_tab == 1 : ScrollView {
+                VerticalLayout {
+                    spacing: 10px;
+                    for pkg in root.packages : Rectangle {
+                        height: 72px;
+                        background: LiteTheme.bg_surface;
+                        border-width: 1px;
+                        border-color: LiteTheme.border_subtle;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: pkg.name + " (" + pkg.target_android + ")";
+                                    color: LiteTheme.text_primary;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: pkg.description + " · " + pkg.source_label;
+                                    color: LiteTheme.text_muted;
+                                    font-size: 12px;
+                                }
+                            }
+                            ActionButton {
+                                label: "Download & Install";
+                                primary: true;
+                                clicked => { root.install_registry_package(pkg.id); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.active_tab == 2 : VerticalLayout {
+                spacing: 12px;
+                Text {
+                    text: "Select performance profile (automatically adapts Intel/AMD & GPU backend):";
+                    color: LiteTheme.text_muted;
+                    font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    ActionButton { label: "Light (2C · 2GB)"; clicked => { root.apply_hardware_preset("light"); } }
+                    ActionButton { label: "Balanced (4C · 4GB)"; primary: true; clicked => { root.apply_hardware_preset("balanced"); } }
+                    ActionButton { label: "Performance (6C · 6GB)"; clicked => { root.apply_hardware_preset("performance"); } }
+                }
+            }
+        }
+    }
+}
