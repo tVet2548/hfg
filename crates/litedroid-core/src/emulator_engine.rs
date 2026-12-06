@@ -272,6 +272,7 @@ pub fn embed_child_hwnd(_parent_hwnd: isize, _child_pid: u32, _width: i32, _heig
 mod tests {
     use super::*;
     use crate::config::HardwareProfile;
+    use crate::hardware_probe::{CpuVendor, GpuVendor};
     use crate::instance::AndroidVersion;
     use chrono::Utc;
     use std::path::PathBuf;
@@ -317,17 +318,21 @@ mod tests {
         };
         let hw = HardwareReport {
             cpu_brand: "Intel Core i5-3475S".to_string(),
+            cpu_vendor: CpuVendor::Intel,
             physical_cores: 4,
             logical_threads: 4,
             total_ram_mb: 8192,
             supports_avx2: false,
-            is_amd: false,
+            supports_sse42: true,
+            legacy_ivy_bridge_mode: true,
             whpx_available: false,
+            aehd_available: true,
             gpu_name: "Intel HD 2500".to_string(),
-            recommended_profile: HardwareProfile::Balanced,
+            gpu_vendor: GpuVendor::IntelIntegrated,
             recommended_hypervisor: HypervisorType::Aehd,
             recommended_gpu_backend: GpuBackend::SwangleIndirect,
-            legacy_ivy_bridge_mode: true,
+            recommended_profile: HardwareProfile::Balanced,
+            notes: vec![],
         };
 
         let cmd = engine.build_command(
