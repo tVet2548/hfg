@@ -61,6 +61,14 @@ pub struct InstanceInfo {
     pub is_linked_clone: bool,
     pub parent_id: Option<String>,
     pub installed_packages: Vec<String>,
+    #[serde(default)]
+    pub writable_system_mod: bool,
+    #[serde(default)]
+    pub custom_kernel_path: Option<String>,
+    #[serde(default)]
+    pub custom_ramdisk_path: Option<String>,
+    #[serde(default)]
+    pub susfs_enabled: bool,
     pub created_at: DateTime<Utc>,
     pub disk_usage_mb: u64,
 }
@@ -125,6 +133,10 @@ impl InstanceManager {
             is_linked_clone: false,
             parent_id: None,
             installed_packages: Vec::new(),
+            writable_system_mod: false,
+            custom_kernel_path: None,
+            custom_ramdisk_path: None,
+            susfs_enabled: false,
             created_at: Utc::now(),
             disk_usage_mb: 0,
         };
@@ -182,6 +194,10 @@ impl InstanceManager {
             is_linked_clone: true,
             parent_id: Some(source_id.to_string()),
             installed_packages: source_meta.installed_packages,
+            writable_system_mod: source_meta.writable_system_mod,
+            custom_kernel_path: source_meta.custom_kernel_path,
+            custom_ramdisk_path: source_meta.custom_ramdisk_path,
+            susfs_enabled: source_meta.susfs_enabled,
             created_at: Utc::now(),
             disk_usage_mb: 12,
         };
@@ -189,6 +205,30 @@ impl InstanceManager {
         self.write_avd_config(&clone_dir, &clone_info)?;
         self.save_instance_meta(&clone_dir, &clone_info)?;
         Ok(clone_info)
+    }
+
+    pub fn set_writable_system_mod(&self, id: &str, enabled: bool) -> Result<InstanceInfo> {
+        let dir = self.paths.instances_dir.join(id);
+        let mut info = self.load_instance(id)?;
+        info.writable_system_mod = enabled;
+        self.save_instance_meta(&dir, &info)?;
+        Ok(info)
+    }
+
+    pub fn set_kernelsu_artifacts(
+        &self,
+        id: &str,
+        kernel_path: Option<String>,
+        ramdisk_path: Option<String>,
+        susfs_enabled: bool,
+    ) -> Result<InstanceInfo> {
+        let dir = self.paths.instances_dir.join(id);
+        let mut info = self.load_instance(id)?;
+        info.custom_kernel_path = kernel_path;
+        info.custom_ramdisk_path = ramdisk_path;
+        info.susfs_enabled = susfs_enabled;
+        self.save_instance_meta(&dir, &info)?;
+        Ok(info)
     }
 
     pub fn rename_instance(&self, id: &str, new_name: &str) -> Result<()> {
@@ -315,4 +355,33 @@ fn compute_dir_size_mb(dir: &Path) -> u64 {
         }
     }
     (bytes / (1024 * 1024)).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_info_deserializes_legacy_json_with_defaults() {
+        let legacy_json = r#"{
+            "id": "ld_12345678",
+            "name": "Pixel 8 Main",
+            "android_version": "android12",
+            "cpu_cores": 4,
+            "ram_mb": 4096,
+            "resolution": "1600x900",
+            "dpi": 320,
+            "adb_port": 5554,
+            "is_linked_clone": false,
+            "parent_id": null,
+            "installed_packages": [],
+            "created_at": "2026-01-01T00:00:00Z",
+            "disk_usage_mb": 1200
+        }"#;
+        let parsed: InstanceInfo = serde_json::from_str(legacy_json).unwrap();
+        assert!(!parsed.writable_system_mod);
+        assert!(parsed.custom_kernel_path.is_none());
+        assert!(parsed.custom_ramdisk_path.is_none());
+        assert!(!parsed.susfs_enabled);
+    }
 }

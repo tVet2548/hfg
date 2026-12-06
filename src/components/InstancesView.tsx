@@ -23,6 +23,8 @@ interface InstancesViewProps {
   onRename: (id: string, name: string) => void;
   onBackup: (id: string) => void;
   onDelete: (id: string) => void;
+  onToggleWritableSystem: (id: string) => void;
+  onApplyPixelRom: (id: string) => void;
 }
 
 export function InstancesView({
@@ -36,6 +38,8 @@ export function InstancesView({
   onRename,
   onBackup,
   onDelete,
+  onToggleWritableSystem,
+  onApplyPixelRom,
 }: InstancesViewProps) {
   const [newName, setNewName] = useState('');
   const [newVersion, setNewVersion] = useState<AndroidVersion>('android12');
@@ -189,6 +193,12 @@ export function InstancesView({
                       <span>
                         {inst.diskUsageMb} MB {inst.isLinkedClone ? '(QCOW2 Linked Clone)' : ''}
                       </span>
+                      {inst.writableSystemMod && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans font-medium text-blue-700">-writable-system</span>
+                        </>
+                      )}
                       {isRunning && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -218,6 +228,26 @@ export function InstancesView({
                         Start
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => onToggleWritableSystem(inst.id)}
+                      className={`px-3 py-2 text-xs font-medium rounded-lg border whitespace-nowrap ${
+                        inst.writableSystemMod
+                          ? 'text-blue-700 bg-blue-50 border-blue-200'
+                          : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {inst.writableSystemMod ? 'ROM Mod: ON' : 'ROM Mod: OFF'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onApplyPixelRom(inst.id)}
+                      className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      Pixel ROM
+                    </button>
 
                     <button
                       type="button"

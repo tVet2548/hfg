@@ -196,3 +196,18 @@ fn probe_primary_gpu() -> (String, GpuVendor) {
 fn probe_primary_gpu() -> (String, GpuVendor) {
     ("Software / Generic Adapter".to_string(), GpuVendor::MicrosoftBasicOrUnknown)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_hardware_returns_valid_profile_and_cores() {
+        let report = probe_hardware();
+        assert!(report.physical_cores >= 2);
+        assert!(report.logical_threads >= 2);
+        assert!(report.total_ram_mb >= 2048);
+        assert!(!report.cpu_brand.is_empty());
+    }
+}
+

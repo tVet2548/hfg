@@ -25,6 +25,10 @@ Section "LiteDroid Core" SecCore
   SetOutPath "$INSTDIR\config"
   File "..\config\packages.json"
 
+  SetOutPath "$INSTDIR\assets\wallpapers"
+  File "..\assets\wallpapers\pixel_2_xl.jpg"
+  File "..\assets\wallpapers\pixel_8.jpg"
+
   WriteRegStr HKCU "Software\LiteDroid" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LiteDroid" "DisplayName" "LiteDroid Android Emulator"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LiteDroid" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -44,6 +48,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LiteDroidPlayer.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\config"
+  RMDir /r "$INSTDIR\assets"
   RMDir "$INSTDIR"
 
   MessageBox MB_YESNO|MB_ICONQUESTION "Delete Android instances, downloaded SDKs, and game data in $LOCALAPPDATA\LiteDroid?" IDNO skip_wipe

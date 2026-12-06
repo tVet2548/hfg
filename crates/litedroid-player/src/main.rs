@@ -4,7 +4,7 @@ use clap::Parser;
 use litedroid_core::adb::AdbClient;
 use litedroid_core::emulator_engine::{EmulatorEngine, embed_child_hwnd};
 use litedroid_core::{AppPaths, AppSettings, InstanceManager, probe_hardware};
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tracing::info;
@@ -16,6 +16,8 @@ slint::include_modules!();
 struct Args {
     #[arg(long)]
     instance: String,
+    #[arg(long, default_value_t = false)]
+    writable_system: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -38,10 +40,20 @@ fn main() -> anyhow::Result<()> {
     let instance = inst_mgr.load_instance(&args.instance)?;
 
     let engine = EmulatorEngine::new(paths.clone());
-    let (mut child, outcome) = engine.launch_with_fallback(&instance, &mut settings, &hw, None)?;
+    let (mut child, outcome) = engine.launch_with_options(
+        &instance,
+        &mut settings,
+        &hw,
+        None,
+        args.writable_system,
+    )?;
     info!(
-        "Player launched {} (pid={}, gpu={:?}, fallback={})",
-        instance.id, outcome.pid, outcome.used_gpu, outcome.fallback_triggered
+        "Player launched {} (pid={}, gpu={:?}, writable_system={}, fallback={})",
+        instance.id,
+        outcome.pid,
+        outcome.used_gpu,
+        args.writable_system || instance.writable_system_mod,
+        outcome.fallback_triggered
     );
 
     let player = PlayerWindow::new()?;
@@ -141,6 +153,15 @@ fn main() -> anyhow::Result<()> {
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             let _ = adb_c.screencap(&ser_c, &shots_dir.join(format!("shot_{ts}.png")));
+        });
+    }
+
+    {
+        let ui_weak = player.as_weak();
+        player.on_action_record_toggle(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_recording(!ui.get_recording());
+            }
         });
     }
 

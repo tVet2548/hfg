@@ -6,11 +6,13 @@ cargo build --release --workspace
 $portableDir = "dist-portable\LiteDroid-Portable"
 if (Test-Path $portableDir) { Remove-Item -Recurse -Force $portableDir }
 New-Item -ItemType Directory -Force -Path "$portableDir\config" | Out-Null
+New-Item -ItemType Directory -Force -Path "$portableDir\assets\wallpapers" | Out-Null
 New-Item -ItemType Directory -Force -Path "$portableDir\data" | Out-Null
 
 Copy-Item "target\release\LiteDroidManager.exe" "$portableDir\"
 Copy-Item "target\release\LiteDroidPlayer.exe" "$portableDir\"
 Copy-Item "config\packages.json" "$portableDir\config\"
+Copy-Item "assets\wallpapers\*.jpg" "$portableDir\assets\wallpapers\"
 Set-Content -Path "$portableDir\portable.flag" -Value "portable=true"
 
 New-Item -ItemType Directory -Force -Path "dist-installer" | Out-Null

@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 
 use litedroid_core::adb::AdbClient;
-use litedroid_core::package_registry::PackageRegistry;
+use litedroid_core::package_registry::{PackageRegistry, PackageSourceKind};
 use litedroid_core::rom_patcher::RomPatcher;
 use litedroid_core::sdk_manager::SdkManager;
 use litedroid_core::{
@@ -68,7 +68,7 @@ fn main() -> anyhow::Result<()> {
         wizard.on_start_setup(move || {
             let Some(w) = wizard_weak.upgrade() else { return; };
             w.set_is_downloading(true);
-            w.set_current_step_label(SharedString::from("Fetching Google SDK repository manifest..."));
+            w.set_current_step_label(SharedString::from("Fetching Google SDK repository2-3.xml & sys-img2-3.xml..."));
 
             let paths_inner = paths_c.clone();
             let settings_inner = settings_c.clone();
@@ -79,6 +79,7 @@ fn main() -> anyhow::Result<()> {
                     if let Ok(sdk) = SdkManager::new() {
                         if let Ok(specs) = sdk.fetch_repository_index(&registry.manifest.sdk_sources).await {
                             let wanted = [
+                                &registry.manifest.sdk_sources.cmdline_tools_pkg,
                                 &registry.manifest.sdk_sources.platform_tools_pkg,
                                 &registry.manifest.sdk_sources.emulator_pkg,
                                 &registry.manifest.sdk_sources.android_31_image_pkg,
@@ -170,6 +171,7 @@ fn main() -> anyhow::Result<()> {
                         disk_label: SharedString::from(format!("{} MB", i.disk_usage_mb)),
                         is_running: run_set.contains(&i.id),
                         is_linked_clone: i.is_linked_clone,
+                        is_writable_system: i.writable_system_mod,
                     })
                     .collect();
                 ui.set_instances(ModelRc::from(Rc::new(VecModel::from(rows))));
@@ -188,25 +190,42 @@ fn main() -> anyhow::Result<()> {
         hw.recommended_gpu_backend.label()
     )));
 
-    if let Ok(reg) = PackageRegistry::load(&paths) {
-        let pkg_rows: Vec<PackageRow> = reg
-            .manifest
-            .packages
-            .iter()
-            .map(|p| PackageRow {
-                id: SharedString::from(p.id.clone()),
-                name: SharedString::from(p.name.clone()),
-                target_android: SharedString::from(p.target_android.clone()),
-                description: SharedString::from(p.description.clone()),
-                source_label: SharedString::from(
-                    p.github_repo
-                        .clone()
-                        .unwrap_or_else(|| "config/packages.json".to_string()),
-                ),
-            })
-            .collect();
-        manager.set_packages(ModelRc::from(Rc::new(VecModel::from(pkg_rows))));
-    }
+    let populate_packages = {
+        let paths_c = paths.clone();
+        let mgr_weak = manager.as_weak();
+        move || {
+            if let (Ok(reg), Some(ui)) = (PackageRegistry::load(&paths_c), mgr_weak.upgrade()) {
+                let pkg_rows: Vec<PackageRow> = reg
+                    .manifest
+                    .packages
+                    .iter()
+                    .map(|p| {
+                        let kind_label = match p.source_kind {
+                            PackageSourceKind::GithubRelease => "github_release",
+                            PackageSourceKind::GitlabRelease => "gitlab_release",
+                            PackageSourceKind::DirectUrl => "direct_url",
+                            PackageSourceKind::LocalOnly => "local_only",
+                        };
+                        let source = p
+                            .repo
+                            .clone()
+                            .or_else(|| p.direct_url.clone())
+                            .unwrap_or_else(|| "local .zip/.apk".to_string());
+                        PackageRow {
+                            id: SharedString::from(p.id.clone()),
+                            name: SharedString::from(p.name.clone()),
+                            target_android: SharedString::from(p.target_android.clone()),
+                            description: SharedString::from(p.description.clone()),
+                            source_kind: SharedString::from(kind_label),
+                            source_label: SharedString::from(source),
+                        }
+                    })
+                    .collect();
+                ui.set_packages(ModelRc::from(Rc::new(VecModel::from(pkg_rows))));
+            }
+        }
+    };
+    populate_packages();
 
     refresh_ui();
 
@@ -246,21 +265,81 @@ fn main() -> anyhow::Result<()> {
     }
 
     {
+        let mgr_c = inst_mgr.clone();
         let paths_c = paths.clone();
         let running = running_ids.clone();
         let refresh = refresh_ui.clone();
         let ui_weak = manager.as_weak();
         manager.on_start_instance(move |id| {
             let id_str = id.to_string();
-            info!("Spawning LiteDroidPlayer.exe --instance {}", id_str);
-            let _ = Command::new(paths_c.player_exe())
-                .args(["--instance", &id_str])
-                .spawn();
+            let writable = mgr_c
+                .load_instance(&id_str)
+                .map(|i| i.writable_system_mod)
+                .unwrap_or(false);
+            info!("Spawning LiteDroidPlayer.exe --instance {} (writable_system={})", id_str, writable);
+            let mut cmd = Command::new(paths_c.player_exe());
+            cmd.args(["--instance", &id_str]);
+            if writable {
+                cmd.arg("--writable-system");
+            }
+            let _ = cmd.spawn();
             running.lock().unwrap().insert(id_str.clone());
             refresh();
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_status_message(SharedString::from(format!("Launched LiteDroidPlayer for {id_str}")));
             }
+        });
+    }
+
+    {
+        let mgr_c = inst_mgr.clone();
+        let refresh = refresh_ui.clone();
+        let ui_weak = manager.as_weak();
+        manager.on_toggle_writable_system(move |id| {
+            let id_str = id.to_string();
+            if let Ok(inst) = mgr_c.load_instance(&id_str) {
+                let next = !inst.writable_system_mod;
+                if mgr_c.set_writable_system_mod(&id_str, next).is_ok() {
+                    refresh();
+                    if let Some(ui) = ui_weak.upgrade() {
+                        ui.set_status_message(SharedString::from(format!(
+                            "Instance {id_str}: -writable-system ROM Mod {}",
+                            if next { "ENABLED" } else { "DISABLED" }
+                        )));
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let mgr_c = inst_mgr.clone();
+        let paths_c = paths.clone();
+        let rt_h = rt.handle().clone();
+        let ui_weak = manager.as_weak();
+        manager.on_apply_pixel_rom(move |id| {
+            let id_str = id.to_string();
+            let mgr_inner = mgr_c.clone();
+            let paths_inner = paths_c.clone();
+            let w = ui_weak.clone();
+            rt_h.spawn_blocking(move || {
+                let msg = match mgr_inner.load_instance(&id_str) {
+                    Ok(inst) => {
+                        let serial = format!("emulator-{}", inst.adb_port);
+                        let patcher = RomPatcher::new(paths_inner);
+                        match patcher.apply_pixel_customization(&serial, inst.android_version) {
+                            Ok(()) => format!("Applied Pixel wallpaper + ROM customization to {}.", inst.name),
+                            Err(e) => format!("Pixel ROM patch failed on {serial}: {e}"),
+                        }
+                    }
+                    Err(e) => format!("Failed loading instance {id_str}: {e}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        ui.set_status_message(SharedString::from(msg));
+                    }
+                });
+            });
         });
     }
 
@@ -318,23 +397,30 @@ fn main() -> anyhow::Result<()> {
 
     {
         let paths_c = paths.clone();
+        let inst_c = inst_mgr.clone();
         let ui_weak = manager.as_weak();
         manager.on_install_local_package(move || {
             if let Some(file) = rfd::FileDialog::new()
                 .add_filter("Android Package / Overlay", &["zip", "apk"])
                 .pick_file()
             {
+                let serial = inst_c
+                    .list_instances()
+                    .ok()
+                    .and_then(|v| v.first().map(|i| format!("emulator-{}", i.adb_port)))
+                    .unwrap_or_else(|| "emulator-5554".to_string());
                 let adb = AdbClient::new(paths_c.clone());
                 let res = PackageRegistry::install_local_package(
                     &paths_c,
                     &adb,
-                    "emulator-5554",
+                    &serial,
                     &file,
                     Some("/system"),
+                    true,
                 );
                 if let Some(ui) = ui_weak.upgrade() {
                     let msg = match res {
-                        Ok(()) => format!("Installed {} + chmod + rebooted.", file.display()),
+                        Ok(()) => format!("Installed {} onto {serial} + chmod + rebooted.", file.display()),
                         Err(e) => format!("Local install failed: {e}"),
                     };
                     ui.set_status_message(SharedString::from(msg));
@@ -345,19 +431,35 @@ fn main() -> anyhow::Result<()> {
 
     {
         let paths_c = paths.clone();
+        let inst_c = inst_mgr.clone();
         let rt_h = rt.handle().clone();
         let ui_weak = manager.as_weak();
-        manager.on_install_registry_package(move |pkg_id| {
+        manager.on_install_registry_package(move |pkg_id, mirror_url| {
             let id_str = pkg_id.to_string();
+            let mirror_str = mirror_url.trim().to_string();
             let paths_inner = paths_c.clone();
+            let inst_inner = inst_c.clone();
             let w = ui_weak.clone();
             rt_h.spawn(async move {
+                let serial = inst_inner
+                    .list_instances()
+                    .ok()
+                    .and_then(|v| v.first().map(|i| format!("emulator-{}", i.adb_port)))
+                    .unwrap_or_else(|| "emulator-5554".to_string());
+                let mirror_opt = if mirror_str.is_empty() {
+                    None
+                } else {
+                    Some(mirror_str.as_str())
+                };
                 let status = match PackageRegistry::load(&paths_inner) {
                     Ok(reg) => {
                         if let Some(pkg) = reg.manifest.packages.iter().find(|p| p.id == id_str) {
                             let patcher = RomPatcher::new(paths_inner.clone());
-                            match patcher.install_registry_package(&reg, pkg, "emulator-5554").await {
-                                Ok(()) => format!("Installed {} successfully.", pkg.name),
+                            match patcher
+                                .install_registry_package(&reg, pkg, &serial, mirror_opt)
+                                .await
+                            {
+                                Ok(()) => format!("Installed {} onto {serial} successfully.", pkg.name),
                                 Err(e) => format!("Install {} failed: {e}", pkg.name),
                             }
                         } else {
@@ -369,6 +471,57 @@ fn main() -> anyhow::Result<()> {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = w.upgrade() {
                         ui.set_status_message(SharedString::from(status));
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let mgr_c = inst_mgr.clone();
+        let paths_c = paths.clone();
+        let running = running_ids.clone();
+        let refresh = refresh_ui.clone();
+        let ui_weak = manager.as_weak();
+        manager.on_start_all(move || {
+            if let Ok(list) = mgr_c.list_instances() {
+                let mut count = 0usize;
+                for inst in list {
+                    let mut cmd = Command::new(paths_c.player_exe());
+                    cmd.args(["--instance", &inst.id]);
+                    if inst.writable_system_mod {
+                        cmd.arg("--writable-system");
+                    }
+                    let _ = cmd.spawn();
+                    running.lock().unwrap().insert(inst.id);
+                    count += 1;
+                }
+                refresh();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_status_message(SharedString::from(format!("Launched {count} LiteDroidPlayer instances.")));
+                }
+            }
+        });
+    }
+
+    {
+        let paths_c = paths.clone();
+        let rt_h = rt.handle().clone();
+        let ui_weak = manager.as_weak();
+        manager.on_refresh_packages_manifest(move || {
+            let paths_inner = paths_c.clone();
+            let w = ui_weak.clone();
+            rt_h.spawn(async move {
+                let msg = match PackageRegistry::load(&paths_inner) {
+                    Ok(mut reg) => match reg.refresh_manifest_from_remote(&paths_inner).await {
+                        Ok(n) => format!("Updated packages.json ({n} packages)."),
+                        Err(e) => format!("Manifest refresh skipped: {e}"),
+                    },
+                    Err(e) => format!("Failed to load packages.json: {e}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        ui.set_status_message(SharedString::from(msg));
                     }
                 });
             });

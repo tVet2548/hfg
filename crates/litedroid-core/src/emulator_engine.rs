@@ -37,6 +37,18 @@ impl EmulatorEngine {
         hw: &HardwareReport,
         embed_hwnd: Option<isize>,
     ) -> Result<(Child, LaunchOutcome)> {
+        self.launch_with_options(instance, settings, hw, embed_hwnd, false)
+    }
+
+    /// Launches the emulator with explicit control over `-writable-system` ROM modding mode.
+    pub fn launch_with_options(
+        &self,
+        instance: &InstanceInfo,
+        settings: &mut AppSettings,
+        hw: &HardwareReport,
+        embed_hwnd: Option<isize>,
+        force_writable_system: bool,
+    ) -> Result<(Child, LaunchOutcome)> {
         let mut attempts: Vec<(HypervisorType, GpuBackend, bool)> = vec![
             (settings.hypervisor, settings.gpu_backend, false),
         ];
@@ -54,13 +66,22 @@ impl EmulatorEngine {
 
         let mut last_err = None;
         for (idx, (hypervisor, gpu, safe_boot)) in attempts.into_iter().enumerate() {
-            let mut cmd = self.build_command(instance, hypervisor, gpu, hw, safe_boot, embed_hwnd);
+            let mut cmd = self.build_command(
+                instance,
+                hypervisor,
+                gpu,
+                hw,
+                safe_boot,
+                force_writable_system,
+                embed_hwnd,
+            );
             info!(
-                "Boot attempt #{} for {} (hypervisor={:?}, gpu={:?}, legacy_no_avx2={})",
+                "Boot attempt #{} for {} (hypervisor={:?}, gpu={:?}, writable_system={}, legacy_no_avx2={})",
                 idx + 1,
                 instance.id,
                 hypervisor,
                 gpu,
+                instance.writable_system_mod || force_writable_system,
                 hw.legacy_ivy_bridge_mode
             );
 
@@ -124,13 +145,14 @@ impl EmulatorEngine {
         Err(last_err.unwrap_or_else(|| anyhow::anyhow!("All emulator boot layers failed")))
     }
 
-    fn build_command(
+    pub fn build_command(
         &self,
         instance: &InstanceInfo,
         hypervisor: HypervisorType,
         gpu: GpuBackend,
         hw: &HardwareReport,
         safe_boot: bool,
+        force_writable_system: bool,
         embed_hwnd: Option<isize>,
     ) -> Command {
         let mut cmd = Command::new(self.paths.emulator_exe());
@@ -148,9 +170,29 @@ impl EmulatorEngine {
             .arg(instance.cpu_cores.to_string())
             .arg("-memory")
             .arg(instance.ram_mb.to_string())
-            .arg("-writable-system")
             .arg("-no-boot-anim")
             .arg("-qt-hide-window");
+
+        // Enable -writable-system only when ROM modding / Additional Packages mode is active
+        if instance.writable_system_mod || force_writable_system {
+            cmd.arg("-writable-system");
+        }
+
+        // Attach KernelSU + SUSFS x86_64 kernel/ramdisk overrides if patched for this instance
+        if let Some(kernel_path) = instance
+            .custom_kernel_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            cmd.arg("-kernel").arg(kernel_path);
+        }
+        if let Some(ramdisk_path) = instance
+            .custom_ramdisk_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            cmd.arg("-ramdisk").arg(ramdisk_path);
+        }
 
         if safe_boot {
             cmd.arg("-no-snapshot-load");
@@ -224,4 +266,86 @@ pub fn embed_child_hwnd(parent_hwnd: isize, child_pid: u32, width: i32, height: 
 #[cfg(not(target_os = "windows"))]
 pub fn embed_child_hwnd(_parent_hwnd: isize, _child_pid: u32, _width: i32, _height: i32) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::HardwareProfile;
+    use crate::instance::AndroidVersion;
+    use chrono::Utc;
+    use std::path::PathBuf;
+
+    fn dummy_paths() -> AppPaths {
+        let base = PathBuf::from(".");
+        AppPaths {
+            mode: crate::paths::RunMode::Portable,
+            exe_dir: base.clone(),
+            data_root: base.clone(),
+            config_dir: base.clone(),
+            logs_dir: base.clone(),
+            sdk_dir: base.clone(),
+            instances_dir: base.clone(),
+            cache_dir: base.clone(),
+            backups_dir: base.clone(),
+            settings_file: base.join("settings.json"),
+            packages_file: base.join("packages.json"),
+        }
+    }
+
+    #[test]
+    fn build_command_attaches_writable_system_and_kernelsu_artifacts() {
+        let engine = EmulatorEngine::new(dummy_paths());
+        let inst = InstanceInfo {
+            id: "ld_test".to_string(),
+            name: "Pixel 8 Root".to_string(),
+            android_version: AndroidVersion::Android12,
+            cpu_cores: 4,
+            ram_mb: 4096,
+            resolution: "1600x900".to_string(),
+            dpi: 320,
+            adb_port: 5554,
+            is_linked_clone: false,
+            parent_id: None,
+            installed_packages: vec![],
+            writable_system_mod: true,
+            custom_kernel_path: Some("C:\\LiteDroid\\kernel-ranchu-ksu".to_string()),
+            custom_ramdisk_path: Some("C:\\LiteDroid\\ramdisk-ksu.img".to_string()),
+            susfs_enabled: true,
+            created_at: Utc::now(),
+            disk_usage_mb: 100,
+        };
+        let hw = HardwareReport {
+            cpu_brand: "Intel Core i5-3475S".to_string(),
+            physical_cores: 4,
+            logical_threads: 4,
+            total_ram_mb: 8192,
+            supports_avx2: false,
+            is_amd: false,
+            whpx_available: false,
+            gpu_name: "Intel HD 2500".to_string(),
+            recommended_profile: HardwareProfile::Balanced,
+            recommended_hypervisor: HypervisorType::Aehd,
+            recommended_gpu_backend: GpuBackend::SwangleIndirect,
+            legacy_ivy_bridge_mode: true,
+        };
+
+        let cmd = engine.build_command(
+            &inst,
+            HypervisorType::Aehd,
+            GpuBackend::SwangleIndirect,
+            &hw,
+            false,
+            false,
+            None,
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        assert!(args.contains(&"-writable-system".to_string()));
+        assert!(args.windows(2).any(|w| w[0] == "-kernel" && w[1].contains("kernel-ranchu-ksu")));
+        assert!(args.windows(2).any(|w| w[0] == "-ramdisk" && w[1].contains("ramdisk-ksu.img")));
+        assert!(args.windows(3).any(|w| w == ["-qemu", "-cpu", "IvyBridge,-avx2"]));
+    }
 }

@@ -1,7 +1,6 @@
 use crate::package_registry::SdkSourceConfig;
 use crate::paths::AppPaths;
-use anyhow::{Context, Result, anyhow};
-use futures_util_compat::noop;
+use anyhow::{Result, anyhow};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::Client;
@@ -9,7 +8,7 @@ use reqwest::header::RANGE;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tracing::info;
 
 #[derive(Debug, Clone)]
@@ -28,9 +27,9 @@ pub struct DownloadProgress {
     pub stage: String,
 }
 
-/// Downloads and verifies Android SDK tools and system images from Google's
-/// repository XML configured in `config/packages.json`, with HTTP Range resume
-/// and SHA-256 verification.
+/// Downloads and verifies Android SDK tools (repository2-3.xml) and
+/// system images (sys-img2-3.xml) configured in `config/packages.json`,
+/// with HTTP Range resume and SHA-256 verification.
 pub struct SdkManager {
     client: Client,
 }
@@ -43,26 +42,41 @@ impl SdkManager {
         Ok(Self { client })
     }
 
+    /// Fetches and merges both Google SDK XML repositories:
+    /// 1. `tools_repository_xml_url` (`repository2-3.xml`) -> cmdline-tools, platform-tools, emulator
+    /// 2. `sysimg_repository_xml_url` (`sys-img/android/sys-img2-3.xml`) -> android-28 & android-31 x86_64
     pub async fn fetch_repository_index(
         &self,
         sdk_cfg: &SdkSourceConfig,
     ) -> Result<Vec<SdkArchiveSpec>> {
-        let xml = self
-            .client
-            .get(&sdk_cfg.repository_xml_url)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
+        let mut all_specs = Vec::new();
 
-        let base_url = sdk_cfg
-            .repository_xml_url
-            .rsplit_once('/')
-            .map(|(b, _)| format!("{b}/"))
-            .unwrap_or_default();
+        for xml_url in [
+            sdk_cfg.tools_repository_xml_url.as_str(),
+            sdk_cfg.sysimg_repository_xml_url.as_str(),
+        ] {
+            if xml_url.trim().is_empty() {
+                continue;
+            }
+            let xml = self
+                .client
+                .get(xml_url)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
 
-        parse_google_repository_xml(&xml, &base_url)
+            let base_url = xml_url
+                .rsplit_once('/')
+                .map(|(b, _)| format!("{b}/"))
+                .unwrap_or_default();
+
+            let mut specs = parse_google_repository_xml(&xml, &base_url)?;
+            all_specs.append(&mut specs);
+        }
+
+        Ok(all_specs)
     }
 
     /// Downloads an archive with automatic HTTP Range resume if interrupted,
@@ -195,14 +209,16 @@ fn extract_zip_to(zip_path: &Path, dest_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Parses Google Android SDK repository2-1.xml for Windows host archives.
-fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchiveSpec>> {
+/// Parses Google Android SDK repository2-3.xml and sys-img2-3.xml for Windows host
+/// tools and architecture-neutral device system images.
+pub fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchiveSpec>> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
     let mut specs = Vec::new();
     let mut current_pkg = String::new();
     let mut current_tag = String::new();
+    let mut in_complete = false;
     let mut in_windows_archive = false;
     let mut host_os = String::new();
     let mut checksum = String::new();
@@ -215,6 +231,7 @@ fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchi
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
                 current_tag = name.clone();
                 if name == "remotePackage" {
+                    current_pkg.clear();
                     for attr in e.attributes().flatten() {
                         if attr.key.as_ref() == b"path" {
                             current_pkg = String::from_utf8_lossy(&attr.value).to_string();
@@ -226,6 +243,9 @@ fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchi
                     size = 0;
                     url_rel.clear();
                     in_windows_archive = false;
+                    in_complete = false;
+                } else if name == "complete" {
+                    in_complete = true;
                 }
             }
             Ok(Event::Text(e)) => {
@@ -237,15 +257,21 @@ fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchi
                             in_windows_archive = true;
                         }
                     }
-                    "checksum" => checksum = text,
-                    "size" => size = text.parse().unwrap_or(0),
-                    "url" => url_rel = text,
+                    "checksum" if in_complete => checksum = text,
+                    "size" if in_complete => size = text.parse().unwrap_or(0),
+                    "url" if in_complete => url_rel = text,
                     _ => {}
                 }
             }
             Ok(Event::End(e)) => {
                 let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
-                if name == "archive" && (in_windows_archive || host_os.is_empty()) && !url_rel.is_empty() {
+                if name == "complete" {
+                    in_complete = false;
+                } else if name == "archive"
+                    && (in_windows_archive || host_os.is_empty())
+                    && !url_rel.is_empty()
+                    && !current_pkg.is_empty()
+                {
                     let full_url = if url_rel.starts_with("http") {
                         url_rel.clone()
                     } else {
@@ -269,7 +295,65 @@ fn parse_google_repository_xml(xml: &str, base_url: &str) -> Result<Vec<SdkArchi
     Ok(specs)
 }
 
-#[allow(dead_code)]
-mod futures_util_compat {
-    pub fn noop() {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_tools_and_sysimg_xml_separately() {
+        let tools_xml = r#"
+        <sdk:sdk-repository>
+          <remotePackage path="platform-tools">
+            <archives>
+              <archive>
+                <complete>
+                  <size>18000000</size>
+                  <checksum>abc123</checksum>
+                  <url>platform-tools_r35.0.2-windows.zip</url>
+                </complete>
+                <host-os>windows</host-os>
+              </archive>
+              <archive>
+                <complete>
+                  <size>17000000</size>
+                  <checksum>def456</checksum>
+                  <url>platform-tools_r35.0.2-linux.zip</url>
+                </complete>
+                <host-os>linux</host-os>
+              </archive>
+            </archives>
+          </remotePackage>
+        </sdk:sdk-repository>"#;
+
+        let sysimg_xml = r#"
+        <sdk:sdk-sys-img>
+          <remotePackage path="system-images;android-31;default;x86_64">
+            <archives>
+              <archive>
+                <complete>
+                  <size>1200000000</size>
+                  <checksum>fff999</checksum>
+                  <url>x86_64-31_r08.zip</url>
+                </complete>
+              </archive>
+            </archives>
+          </remotePackage>
+        </sdk:sdk-sys-img>"#;
+
+        let tools = parse_google_repository_xml(tools_xml, "https://dl.google.com/android/repository/").unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].package_path, "platform-tools");
+        assert_eq!(
+            tools[0].download_url,
+            "https://dl.google.com/android/repository/platform-tools_r35.0.2-windows.zip"
+        );
+
+        let imgs = parse_google_repository_xml(sysimg_xml, "https://dl.google.com/android/repository/sys-img/android/").unwrap();
+        assert_eq!(imgs.len(), 1);
+        assert_eq!(imgs[0].package_path, "system-images;android-31;default;x86_64");
+        assert_eq!(
+            imgs[0].download_url,
+            "https://dl.google.com/android/repository/sys-img/android/x86_64-31_r08.zip"
+        );
+    }
 }

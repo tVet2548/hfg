@@ -1,5 +1,6 @@
 import { LiteTheme, ActionButton } from "theme.slint";
-import { ScrollView } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+export { FirstRunWizard } from "wizard.slint";
 
 export struct InstanceRow {
     id: string,
@@ -9,6 +10,7 @@ export struct InstanceRow {
     disk_label: string,
     is_running: bool,
     is_linked_clone: bool,
+    is_writable_system: bool,
 }
 
 export struct PackageRow {
@@ -16,13 +18,14 @@ export struct PackageRow {
     name: string,
     target_android: string,
     description: string,
+    source_kind: string,
     source_label: string,
 }
 
 export component ManagerWindow inherits Window {
     title: "LiteDroid Manager";
-    preferred-width: 1120px;
-    preferred-height: 700px;
+    preferred-width: 1140px;
+    preferred-height: 720px;
     background: LiteTheme.bg_canvas;
 
     in property <[InstanceRow]> instances;
@@ -30,6 +33,7 @@ export component ManagerWindow inherits Window {
     in property <string> hardware_summary: "Intel/AMD · WHPX · angle_indirect";
     in property <string> run_mode_label: "Portable Mode (./data)";
     in property <string> status_message: "";
+    in-out property <string> custom_mirror_url: "";
     in-out property <int> active_tab: 0; // 0: Instances, 1: Packages, 2: Hardware
 
     callback create_android9();
@@ -38,8 +42,10 @@ export component ManagerWindow inherits Window {
     callback clone_instance(string);
     callback backup_instance(string);
     callback delete_instance(string);
+    callback toggle_writable_system(string);
+    callback apply_pixel_rom(string);
     callback start_all();
-    callback install_registry_package(string);
+    callback install_registry_package(string, string);
     callback install_local_package();
     callback refresh_packages_manifest();
     callback apply_hardware_preset(string);
@@ -120,7 +126,22 @@ export component ManagerWindow inherits Window {
                 if root.active_tab == 1 : HorizontalLayout {
                     spacing: 8px;
                     ActionButton { label: "Refresh Manifest"; clicked => { root.refresh_packages_manifest(); } }
-                    ActionButton { label: "Install Local .zip / .apk"; primary: true; clicked => { root.install_local_package(); } }
+                    ActionButton { label: "Import Local (.zip / .apk)"; primary: true; clicked => { root.install_local_package(); } }
+                }
+            }
+
+            if root.active_tab == 1 : HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Mirror URL Override:";
+                    color: LiteTheme.text_muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    horizontal-stretch: 1;
+                    placeholder-text: "Optional custom mirror URL for libhoudini / packages (.zip / .apk)...";
+                    text <=> root.custom_mirror_url;
                 }
             }
 
@@ -146,7 +167,7 @@ export component ManagerWindow inherits Window {
                 VerticalLayout {
                     spacing: 10px;
                     for inst in root.instances : Rectangle {
-                        height: 68px;
+                        height: 74px;
                         background: LiteTheme.bg_surface;
                         border-width: 1px;
                         border-color: LiteTheme.border_subtle;
@@ -160,7 +181,7 @@ export component ManagerWindow inherits Window {
                                 spacing: 4px;
                                 horizontal-stretch: 1;
                                 Text {
-                                    text: inst.name + (inst.is_linked_clone ? " (Linked Clone)" : "");
+                                    text: inst.name + (inst.is_linked_clone ? " (Linked Clone)" : "") + (inst.is_writable_system ? " [ROM Mod]" : "");
                                     color: LiteTheme.text_primary;
                                     font-size: 14px;
                                     font-weight: 600;
@@ -179,6 +200,11 @@ export component ManagerWindow inherits Window {
                                     primary: !inst.is_running;
                                     clicked => { root.start_instance(inst.id); }
                                 }
+                                ActionButton {
+                                    label: inst.is_writable_system ? "Mod ON" : "Mod OFF";
+                                    clicked => { root.toggle_writable_system(inst.id); }
+                                }
+                                ActionButton { label: "Pixel ROM"; clicked => { root.apply_pixel_rom(inst.id); } }
                                 ActionButton { label: "Clone"; clicked => { root.clone_instance(inst.id); } }
                                 ActionButton { label: "Backup"; clicked => { root.backup_instance(inst.id); } }
                                 ActionButton { label: "Delete"; danger: true; clicked => { root.delete_instance(inst.id); } }
@@ -192,7 +218,7 @@ export component ManagerWindow inherits Window {
                 VerticalLayout {
                     spacing: 10px;
                     for pkg in root.packages : Rectangle {
-                        height: 72px;
+                        height: 74px;
                         background: LiteTheme.bg_surface;
                         border-width: 1px;
                         border-color: LiteTheme.border_subtle;
@@ -212,7 +238,7 @@ export component ManagerWindow inherits Window {
                                     font-weight: 600;
                                 }
                                 Text {
-                                    text: pkg.description + " · " + pkg.source_label;
+                                    text: pkg.description + " · [" + pkg.source_kind + "] " + pkg.source_label;
                                     color: LiteTheme.text_muted;
                                     font-size: 12px;
                                 }
@@ -220,7 +246,7 @@ export component ManagerWindow inherits Window {
                             ActionButton {
                                 label: "Download & Install";
                                 primary: true;
-                                clicked => { root.install_registry_package(pkg.id); }
+                                clicked => { root.install_registry_package(pkg.id, root.custom_mirror_url); }
                             }
                         }
                     }

@@ -34,6 +34,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\target\release\LiteDroidManager.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\LiteDroidPlayer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config\packages.json"; DestDir: "{app}\config"; Flags: ignoreversion
+Source: "..\assets\wallpapers\pixel_2_xl.jpg"; DestDir: "{app}\assets\wallpapers"; Flags: ignoreversion
+Source: "..\assets\wallpapers\pixel_8.jpg"; DestDir: "{app}\assets\wallpapers"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

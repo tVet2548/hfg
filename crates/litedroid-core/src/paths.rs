@@ -128,6 +128,23 @@ impl AppPaths {
         self.exe_dir.join(bin)
     }
 
+    pub fn wallpapers_dir(&self) -> PathBuf {
+        let bundled = self.exe_dir.join("assets").join("wallpapers");
+        if bundled.exists() {
+            bundled
+        } else {
+            self.data_root.join("assets").join("wallpapers")
+        }
+    }
+
+    pub fn pixel_2_xl_wallpaper(&self) -> PathBuf {
+        self.wallpapers_dir().join("pixel_2_xl.jpg")
+    }
+
+    pub fn pixel_8_wallpaper(&self) -> PathBuf {
+        self.wallpapers_dir().join("pixel_8.jpg")
+    }
+
     pub fn is_sdk_ready(&self) -> bool {
         self.adb_exe().exists() && self.emulator_exe().exists()
     }

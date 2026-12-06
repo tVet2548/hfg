@@ -37,7 +37,9 @@ const DEFAULT_INSTANCES: EmulatorInstance[] = [
     isLinkedClone: false,
     parentId: null,
     diskUsageMb: 2450,
-    installedPackages: ['Material You Monet', 'Pixel 8 Wallpapers'],
+    installedPackages: ['Material You Monet', 'pixel_8.jpg'],
+    writableSystemMod: false,
+    susfsEnabled: false,
     createdAt: '2026-12-06T00:00:00.000Z',
   },
   {
@@ -52,7 +54,9 @@ const DEFAULT_INSTANCES: EmulatorInstance[] = [
     isLinkedClone: false,
     parentId: null,
     diskUsageMb: 1680,
-    installedPackages: ['Pixel 2 XL Wallpapers', 'libhoudini'],
+    installedPackages: ['pixel_2_xl.jpg', 'libhoudini'],
+    writableSystemMod: false,
+    susfsEnabled: false,
     createdAt: '2026-12-06T00:05:00.000Z',
   },
 ];
@@ -73,7 +77,13 @@ export default function App() {
       const saved = localStorage.getItem(STORAGE_KEY_INSTANCES);
       if (saved) {
         const parsed = JSON.parse(saved) as EmulatorInstance[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((item) => ({
+            ...item,
+            writableSystemMod: Boolean(item.writableSystemMod),
+            susfsEnabled: Boolean(item.susfsEnabled),
+          }));
+        }
       }
     } catch {
       // Zero-crash fallback to default seed instances
@@ -155,11 +165,37 @@ export default function App() {
     if (focusedPlayerId === id) setFocusedPlayerId(null);
   };
 
+  const handleToggleWritableSystem = (id: string) => {
+    const target = instances.find((i) => i.id === id);
+    if (!target) return;
+    const next = !target.writableSystemMod;
+    setInstances((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, writableSystemMod: next } : i)),
+    );
+    setNotice(
+      `${target.name}: -writable-system ROM Mod ${next ? 'ENABLED' : 'DISABLED'}.`,
+    );
+  };
+
+  const handleApplyPixelRom = (id: string) => {
+    const target = instances.find((i) => i.id === id);
+    if (!target) return;
+    const wp = target.androidVersion === 'android9' ? 'pixel_2_xl.jpg' : 'pixel_8.jpg';
+    setNotice(
+      `Pushed assets/wallpapers/${wp} -> /sdcard/Pictures/LiteDroid/, ran MEDIA_SCANNER_SCAN_FILE, and applied Pixel ROM preset on emulator-${target.adbPort}.`,
+    );
+  };
+
   const handleInstallPackage = (instanceId: string, packageLabel: string) => {
     setInstances((prev) =>
       prev.map((i) =>
         i.id === instanceId && !i.installedPackages.includes(packageLabel)
-          ? { ...i, installedPackages: [...i.installedPackages, packageLabel] }
+          ? {
+              ...i,
+              installedPackages: [...i.installedPackages, packageLabel],
+              susfsEnabled:
+                packageLabel.toLowerCase().includes('susfs') || i.susfsEnabled,
+            }
           : i,
       ),
     );
@@ -287,6 +323,8 @@ export default function App() {
             onRename={handleRename}
             onBackup={handleBackup}
             onDelete={handleDelete}
+            onToggleWritableSystem={handleToggleWritableSystem}
+            onApplyPixelRom={handleApplyPixelRom}
           />
         )}
 
