@@ -12,6 +12,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 litedroid-core = { path = "../litedroid-core" }
+raw-window-handle.workspace = true
 slint.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true

@@ -49,6 +49,14 @@ impl EmulatorEngine {
         embed_hwnd: Option<isize>,
         force_writable_system: bool,
     ) -> Result<(Child, LaunchOutcome)> {
+        let emu_exe = self.paths.emulator_exe();
+        if !emu_exe.exists() {
+            return Err(anyhow::anyhow!(
+                "Missing AOSP emulator binary at {}. Run First-Time Setup Wizard in LiteDroidManager or set ANDROID_SDK_ROOT.",
+                emu_exe.display()
+            ));
+        }
+
         let mut attempts: Vec<(HypervisorType, GpuBackend, bool)> = vec![
             (settings.hypervisor, settings.gpu_backend, false),
         ];
@@ -157,7 +165,7 @@ impl EmulatorEngine {
     ) -> Command {
         let mut cmd = Command::new(self.paths.emulator_exe());
         cmd.env("ANDROID_AVD_HOME", &self.paths.instances_dir)
-            .env("ANDROID_SDK_ROOT", &self.paths.sdk_dir)
+            .env("ANDROID_SDK_ROOT", self.paths.effective_sdk_dir())
             .arg("-avd")
             .arg(&instance.id)
             .arg("-port")
@@ -170,8 +178,12 @@ impl EmulatorEngine {
             .arg(instance.cpu_cores.to_string())
             .arg("-memory")
             .arg(instance.ram_mb.to_string())
-            .arg("-no-boot-anim")
-            .arg("-qt-hide-window");
+            .arg("-no-boot-anim");
+
+        // Only hide the standalone Qt chrome when we have a real parent HWND to embed into
+        if embed_hwnd.is_some() {
+            cmd.arg("-qt-hide-window");
+        }
 
         // Enable -writable-system only when ROM modding / Additional Packages mode is active
         if instance.writable_system_mod || force_writable_system {
@@ -218,9 +230,13 @@ impl EmulatorEngine {
 pub fn embed_child_hwnd(parent_hwnd: isize, child_pid: u32, width: i32, height: i32) -> bool {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GWL_STYLE, GetWindowThreadProcessId, SWP_NOZORDER, SWP_SHOWWINDOW,
-        SetParent, SetWindowLongW, SetWindowPos, WS_CHILD, WS_VISIBLE,
+        EnumWindows, GWL_STYLE, GetWindowThreadProcessId, IsWindowVisible, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SetParent, SetWindowLongW, SetWindowPos, WS_CHILD, WS_VISIBLE,
     };
+
+    if parent_hwnd == 0 {
+        return false;
+    }
 
     struct SearchCtx {
         target_pid: u32,
@@ -231,7 +247,7 @@ pub fn embed_child_hwnd(parent_hwnd: isize, child_pid: u32, width: i32, height: 
         let ctx = &mut *(lparam.0 as *mut SearchCtx);
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == ctx.target_pid {
+        if pid == ctx.target_pid && IsWindowVisible(hwnd).as_bool() {
             ctx.found = Some(hwnd);
             return BOOL(0);
         }

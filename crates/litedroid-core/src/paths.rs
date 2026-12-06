@@ -96,9 +96,42 @@ impl AppPaths {
         })
     }
 
+    /// Returns LiteDroid's managed SDK directory if populated, or falls back to
+    /// an existing host Android SDK (`ANDROID_SDK_ROOT`, `ANDROID_HOME`, or
+    /// `%LOCALAPPDATA%\Android\Sdk`) when `emulator.exe` already exists there.
+    pub fn effective_sdk_dir(&self) -> PathBuf {
+        let emu_bin = if cfg!(windows) {
+            "emulator.exe"
+        } else {
+            "emulator"
+        };
+        if self.sdk_dir.join("emulator").join(emu_bin).exists() {
+            return self.sdk_dir.clone();
+        }
+
+        let mut candidates = Vec::new();
+        if let Some(val) = std::env::var_os("ANDROID_SDK_ROOT") {
+            candidates.push(PathBuf::from(val));
+        }
+        if let Some(val) = std::env::var_os("ANDROID_HOME") {
+            candidates.push(PathBuf::from(val));
+        }
+        if let Some(local_app) = dirs::data_local_dir() {
+            candidates.push(local_app.join("Android").join("Sdk"));
+        }
+
+        for cand in candidates {
+            if cand.join("emulator").join(emu_bin).exists() {
+                return cand;
+            }
+        }
+
+        self.sdk_dir.clone()
+    }
+
     pub fn adb_exe(&self) -> PathBuf {
         let bin = if cfg!(windows) { "adb.exe" } else { "adb" };
-        self.sdk_dir.join("platform-tools").join(bin)
+        self.effective_sdk_dir().join("platform-tools").join(bin)
     }
 
     pub fn emulator_exe(&self) -> PathBuf {
@@ -107,7 +140,7 @@ impl AppPaths {
         } else {
             "emulator"
         };
-        self.sdk_dir.join("emulator").join(bin)
+        self.effective_sdk_dir().join("emulator").join(bin)
     }
 
     pub fn qemu_img_exe(&self) -> PathBuf {
@@ -116,7 +149,7 @@ impl AppPaths {
         } else {
             "qemu-img"
         };
-        self.sdk_dir.join("emulator").join(bin)
+        self.effective_sdk_dir().join("emulator").join(bin)
     }
 
     pub fn player_exe(&self) -> PathBuf {
@@ -143,6 +176,14 @@ impl AppPaths {
 
     pub fn pixel_8_wallpaper(&self) -> PathBuf {
         self.wallpapers_dir().join("pixel_8.jpg")
+    }
+
+    pub fn is_system_image_ready(&self, system_image_id: &str) -> bool {
+        let rel = system_image_id.replace(';', "/");
+        self.effective_sdk_dir()
+            .join(rel)
+            .join("system.img")
+            .exists()
     }
 
     pub fn is_sdk_ready(&self) -> bool {

@@ -3,7 +3,7 @@
 use litedroid_core::adb::AdbClient;
 use litedroid_core::package_registry::{PackageRegistry, PackageSourceKind};
 use litedroid_core::rom_patcher::RomPatcher;
-use litedroid_core::sdk_manager::SdkManager;
+use litedroid_core::sdk_manager::{SdkManager, select_best_spec};
 use litedroid_core::{
     AndroidVersion, AppPaths, AppSettings, HardwareProfile, InstanceManager, probe_hardware,
 };
@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use tracing::info;
+use tracing::{error, info};
 
 slint::include_modules!();
 
@@ -75,56 +75,93 @@ fn main() -> anyhow::Result<()> {
             let w_weak = wizard_weak.clone();
 
             rt_handle.spawn(async move {
-                if let Ok(registry) = PackageRegistry::load(&paths_inner) {
-                    if let Ok(sdk) = SdkManager::new() {
-                        if let Ok(specs) = sdk.fetch_repository_index(&registry.manifest.sdk_sources).await {
-                            let wanted = [
-                                &registry.manifest.sdk_sources.cmdline_tools_pkg,
-                                &registry.manifest.sdk_sources.platform_tools_pkg,
-                                &registry.manifest.sdk_sources.emulator_pkg,
-                                &registry.manifest.sdk_sources.android_31_image_pkg,
-                            ];
-                            let total_steps = wanted.len().max(1) as f32;
-                            for (i, pkg_id) in wanted.iter().enumerate() {
-                                if let Some(spec) = specs.iter().find(|s| s.package_path == **pkg_id) {
-                                    let _ = sdk
-                                        .download_with_resume(&paths_inner, spec, &paths_inner.sdk_dir, |prog| {
-                                            let frac = if prog.total_bytes > 0 {
-                                                prog.downloaded_bytes as f32 / prog.total_bytes as f32
-                                            } else {
-                                                0.5
-                                            };
-                                            let overall = (i as f32 + frac) / total_steps;
-                                            let msg = format!("{}: {}", prog.stage, prog.component);
-                                            let w2 = w_weak.clone();
-                                            let _ = slint::invoke_from_event_loop(move || {
-                                                if let Some(ui) = w2.upgrade() {
-                                                    ui.set_download_progress(overall);
-                                                    ui.set_current_step_label(SharedString::from(msg));
-                                                }
-                                            });
-                                        })
-                                        .await;
+                let setup_result: anyhow::Result<()> = async {
+                    let registry = PackageRegistry::load(&paths_inner)?;
+                    let sdk = SdkManager::new()?;
+                    let specs = sdk
+                        .fetch_repository_index(&registry.manifest.sdk_sources)
+                        .await?;
+
+                    let wanted = [
+                        &registry.manifest.sdk_sources.cmdline_tools_pkg,
+                        &registry.manifest.sdk_sources.platform_tools_pkg,
+                        &registry.manifest.sdk_sources.emulator_pkg,
+                        &registry.manifest.sdk_sources.android_31_image_pkg,
+                    ];
+                    let total_steps = wanted.len().max(1) as f32;
+
+                    for (i, pkg_id) in wanted.iter().enumerate() {
+                        let spec = select_best_spec(&specs, pkg_id.as_str()).ok_or_else(|| {
+                            anyhow::anyhow!("Package '{pkg_id}' not found in Google XML repository")
+                        })?;
+
+                        sdk.download_with_resume(&paths_inner, spec, &paths_inner.sdk_dir, |prog| {
+                            let frac = if prog.total_bytes > 0 {
+                                (prog.downloaded_bytes as f32 / prog.total_bytes as f32).clamp(0.0, 1.0)
+                            } else {
+                                0.5
+                            };
+                            let overall = (i as f32 + frac) / total_steps;
+                            let msg = format!("{}: {}", prog.stage, prog.component);
+                            let w2 = w_weak.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w2.upgrade() {
+                                    ui.set_download_progress(overall);
+                                    ui.set_current_step_label(SharedString::from(msg));
                                 }
-                            }
+                            });
+                        })
+                        .await?;
+                    }
+                    Ok(())
+                }
+                .await;
+
+                match setup_result {
+                    Ok(()) if paths_inner.is_sdk_ready() => {
+                        if let Ok(mut st) = settings_inner.lock() {
+                            st.first_run_completed = true;
+                            let _ = st.save(&paths_inner);
                         }
+                        let w3 = w_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w3.upgrade() {
+                                ui.set_download_progress(1.0);
+                                ui.set_setup_complete(true);
+                                ui.set_is_downloading(false);
+                                ui.set_current_step_label(SharedString::from("Setup complete. Click Open Manager."));
+                            }
+                        });
+                    }
+                    Ok(()) => {
+                        error!(
+                            "SDK extraction finished, but emulator.exe/adb.exe missing at {}",
+                            paths_inner.sdk_dir.display()
+                        );
+                        let w3 = w_weak.clone();
+                        let msg = format!(
+                            "SDK download finished but emulator.exe missing in {}",
+                            paths_inner.sdk_dir.display()
+                        );
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w3.upgrade() {
+                                ui.set_is_downloading(false);
+                                ui.set_current_step_label(SharedString::from(msg));
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        error!("SDK setup failed: {err}");
+                        let w3 = w_weak.clone();
+                        let msg = format!("Setup failed: {err}");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w3.upgrade() {
+                                ui.set_is_downloading(false);
+                                ui.set_current_step_label(SharedString::from(msg));
+                            }
+                        });
                     }
                 }
-
-                if let Ok(mut st) = settings_inner.lock() {
-                    st.first_run_completed = true;
-                    let _ = st.save(&paths_inner);
-                }
-
-                let w3 = w_weak.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = w3.upgrade() {
-                        ui.set_download_progress(1.0);
-                        ui.set_setup_complete(true);
-                        ui.set_is_downloading(false);
-                        ui.set_current_step_label(SharedString::from("Setup complete. Click Open Manager."));
-                    }
-                });
             });
         });
 
@@ -269,25 +306,119 @@ fn main() -> anyhow::Result<()> {
         let paths_c = paths.clone();
         let running = running_ids.clone();
         let refresh = refresh_ui.clone();
+        let rt_h = rt.handle().clone();
         let ui_weak = manager.as_weak();
         manager.on_start_instance(move |id| {
             let id_str = id.to_string();
-            let writable = mgr_c
-                .load_instance(&id_str)
-                .map(|i| i.writable_system_mod)
-                .unwrap_or(false);
-            info!("Spawning LiteDroidPlayer.exe --instance {} (writable_system={})", id_str, writable);
-            let mut cmd = Command::new(paths_c.player_exe());
-            cmd.args(["--instance", &id_str]);
-            if writable {
-                cmd.arg("--writable-system");
+            let Ok(inst) = mgr_c.load_instance(&id_str) else {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_status_message(SharedString::from(format!("Instance {id_str} not found.")));
+                }
+                return;
+            };
+
+            let sys_img_id = inst.android_version.system_image_id().to_string();
+            let writable = inst.writable_system_mod;
+
+            // Fast path: SDK & target Android system image are already present
+            if paths_c.is_sdk_ready() && paths_c.is_system_image_ready(&sys_img_id) {
+                info!("Spawning LiteDroidPlayer.exe --instance {} (writable_system={})", id_str, writable);
+                let mut cmd = Command::new(paths_c.player_exe());
+                cmd.args(["--instance", &id_str]);
+                if writable {
+                    cmd.arg("--writable-system");
+                }
+                let _ = cmd.spawn();
+                running.lock().unwrap().insert(id_str.clone());
+                refresh();
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_status_message(SharedString::from(format!("Launched LiteDroidPlayer for {id_str}")));
+                }
+                return;
             }
-            let _ = cmd.spawn();
-            running.lock().unwrap().insert(id_str.clone());
-            refresh();
+
+            // Auto-bootstrap missing SDK tools or system image instead of failing with os error 3
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_status_message(SharedString::from(format!("Launched LiteDroidPlayer for {id_str}")));
+                ui.set_status_message(SharedString::from(format!(
+                    "Downloading missing Android SDK / {} before launch...",
+                    inst.android_version.display_name()
+                )));
             }
+
+            let paths_inner = paths_c.clone();
+            let running_inner = running.clone();
+            let w = ui_weak.clone();
+            rt_h.spawn(async move {
+                let dl_res: anyhow::Result<()> = async {
+                    let registry = PackageRegistry::load(&paths_inner)?;
+                    let sdk = SdkManager::new()?;
+                    let specs = sdk
+                        .fetch_repository_index(&registry.manifest.sdk_sources)
+                        .await?;
+
+                    let mut needed: Vec<String> = Vec::new();
+                    if !paths_inner.adb_exe().exists() {
+                        needed.push(registry.manifest.sdk_sources.platform_tools_pkg.clone());
+                    }
+                    if !paths_inner.emulator_exe().exists() {
+                        needed.push(registry.manifest.sdk_sources.emulator_pkg.clone());
+                    }
+                    if !paths_inner.is_system_image_ready(&sys_img_id) {
+                        needed.push(sys_img_id.clone());
+                    }
+
+                    for pkg_id in needed {
+                        let spec = select_best_spec(&specs, &pkg_id).ok_or_else(|| {
+                            anyhow::anyhow!("Missing package '{pkg_id}' in Google SDK XML")
+                        })?;
+                        sdk.download_with_resume(&paths_inner, spec, &paths_inner.sdk_dir, |prog| {
+                            let pct = if prog.total_bytes > 0 {
+                                ((prog.downloaded_bytes as f64 / prog.total_bytes as f64) * 100.0).min(100.0) as u32
+                            } else {
+                                0
+                            };
+                            let msg = format!("{}: {} ({}%)", prog.stage, prog.component, pct);
+                            let w2 = w.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w2.upgrade() {
+                                    ui.set_status_message(SharedString::from(msg));
+                                }
+                            });
+                        })
+                        .await?;
+                    }
+                    Ok(())
+                }
+                .await;
+
+                match dl_res {
+                    Ok(()) => {
+                        let mut cmd = Command::new(paths_inner.player_exe());
+                        cmd.args(["--instance", &id_str]);
+                        if writable {
+                            cmd.arg("--writable-system");
+                        }
+                        let _ = cmd.spawn();
+                        running_inner.lock().unwrap().insert(id_str.clone());
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w.upgrade() {
+                                ui.set_status_message(SharedString::from(format!(
+                                    "SDK ready. Launched LiteDroidPlayer for {id_str}."
+                                )));
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        error!("Auto SDK download failed for {id_str}: {err}");
+                        let msg = format!("Cannot start {id_str} (SDK download failed): {err}");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w.upgrade() {
+                                ui.set_status_message(SharedString::from(msg));
+                            }
+                        });
+                    }
+                }
+            });
         });
     }
 
@@ -484,6 +615,14 @@ fn main() -> anyhow::Result<()> {
         let refresh = refresh_ui.clone();
         let ui_weak = manager.as_weak();
         manager.on_start_all(move || {
+            if !paths_c.is_sdk_ready() {
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_status_message(SharedString::from(
+                        "SDK chưa sẵn sàng (thiếu emulator.exe/adb.exe). Hãy bấm Start từng máy để tự tải SDK.",
+                    ));
+                }
+                return;
+            }
             if let Ok(list) = mgr_c.list_instances() {
                 let mut count = 0usize;
                 for inst in list {

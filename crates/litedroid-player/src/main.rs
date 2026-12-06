@@ -4,10 +4,11 @@ use clap::Parser;
 use litedroid_core::adb::AdbClient;
 use litedroid_core::emulator_engine::{EmulatorEngine, embed_child_hwnd};
 use litedroid_core::{AppPaths, AppSettings, InstanceManager, probe_hardware};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use tracing::info;
+use tracing::{error, info};
 
 slint::include_modules!();
 
@@ -39,30 +40,64 @@ fn main() -> anyhow::Result<()> {
     let inst_mgr = InstanceManager::new(paths.clone());
     let instance = inst_mgr.load_instance(&args.instance)?;
 
+    let player = PlayerWindow::new()?;
+    player.set_instance_name(SharedString::from(instance.name.clone()));
+    player.show()?;
+
+    // Retrieve native Win32 HWND after .show() so SetParent embeds the AOSP viewport cleanly
+    let parent_hwnd: Option<isize> = player
+        .window()
+        .window_handle()
+        .window_handle()
+        .ok()
+        .and_then(|h| match h.as_ref() {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+            _ => None,
+        });
+
     let engine = EmulatorEngine::new(paths.clone());
-    let (mut child, outcome) = engine.launch_with_options(
+    let (mut child_opt, adb_serial) = match engine.launch_with_options(
         &instance,
         &mut settings,
         &hw,
-        None,
+        parent_hwnd,
         args.writable_system,
-    )?;
-    info!(
-        "Player launched {} (pid={}, gpu={:?}, writable_system={}, fallback={})",
-        instance.id,
-        outcome.pid,
-        outcome.used_gpu,
-        args.writable_system || instance.writable_system_mod,
-        outcome.fallback_triggered
-    );
+    ) {
+        Ok((child, outcome)) => {
+            info!(
+                "Player launched {} (pid={}, gpu={:?}, writable_system={}, fallback={})",
+                instance.id,
+                outcome.pid,
+                outcome.used_gpu,
+                args.writable_system || instance.writable_system_mod,
+                outcome.fallback_triggered
+            );
+            player.set_backend_info(SharedString::from(format!(
+                "{} · {}",
+                outcome.used_hypervisor.label(),
+                outcome.used_gpu.emulator_gpu_flag()
+            )));
 
-    let player = PlayerWindow::new()?;
-    player.set_instance_name(SharedString::from(instance.name.clone()));
-    player.set_backend_info(SharedString::from(format!(
-        "{} · {}",
-        outcome.used_hypervisor.label(),
-        outcome.used_gpu.emulator_gpu_flag()
-    )));
+            if let Some(hwnd) = parent_hwnd {
+                let pid = outcome.pid;
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        if embed_child_hwnd(hwnd, pid, 940, 588) {
+                            break;
+                        }
+                    }
+                });
+            }
+
+            (Some(child), outcome.adb_serial)
+        }
+        Err(err) => {
+            error!("Failed to launch emulator for {}: {}", instance.id, err);
+            player.set_backend_info(SharedString::from(format!("SDK/Launch Error: {err}")));
+            (None, format!("emulator-{}", instance.adb_port))
+        }
+    };
 
     // Default FPS / MOBA keybindings overlay
     let initial_keys = vec![
@@ -84,14 +119,8 @@ fn main() -> anyhow::Result<()> {
     let key_model = Rc::new(VecModel::from(initial_keys));
     player.set_keybindings(ModelRc::from(key_model.clone()));
 
-    // Attempt HWND embedding after child window initializes
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(2000));
-        let _ = embed_child_hwnd(0, outcome.pid, 940, 588);
-    });
-
     let adb = Arc::new(AdbClient::new(paths.clone()));
-    let serial = Arc::new(outcome.adb_serial);
+    let serial = Arc::new(adb_serial);
 
     {
         let adb_c = adb.clone();
@@ -223,6 +252,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     player.run()?;
-    let _ = child.kill();
+    if let Some(ref mut child) = child_opt {
+        let _ = child.kill();
+    }
     Ok(())
 }

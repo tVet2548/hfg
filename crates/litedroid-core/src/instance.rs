@@ -304,11 +304,31 @@ impl InstanceManager {
         let meta_path = self.paths.instances_dir.join(id).join("instance.json");
         let raw = fs::read_to_string(&meta_path)
             .with_context(|| format!("Missing instance metadata at {}", meta_path.display()))?;
-        Ok(serde_json::from_str(&raw)?)
+        let info: InstanceInfo = serde_json::from_str(&raw)?;
+        let _ = self.ensure_avd_ini(&info);
+        Ok(info)
     }
 
     pub fn save_instance_meta(&self, dir: &Path, info: &InstanceInfo) -> Result<()> {
         fs::write(dir.join("instance.json"), serde_json::to_string_pretty(info)?)?;
+        Ok(())
+    }
+
+    /// Writes `<instances_dir>/<id>.ini` so `emulator.exe -avd <id>` with
+    /// `ANDROID_AVD_HOME=<instances_dir>` can resolve the AVD directory on Windows.
+    pub fn ensure_avd_ini(&self, info: &InstanceInfo) -> Result<()> {
+        let dir = self.paths.instances_dir.join(&info.id);
+        let ini_path = self.paths.instances_dir.join(format!("{}.ini", info.id));
+        let avd_ini = format!(
+            "avd.ini.encoding=UTF-8\n\
+             path={path}\n\
+             path.rel={id}\n\
+             target=android-{api}\n",
+            path = dir.to_string_lossy(),
+            id = info.id,
+            api = info.android_version.api_level(),
+        );
+        fs::write(ini_path, avd_ini)?;
         Ok(())
     }
 
@@ -338,6 +358,7 @@ impl InstanceManager {
             dpi = info.dpi,
         );
         fs::write(dir.join("config.ini"), config_ini)?;
+        self.ensure_avd_ini(info)?;
         Ok(())
     }
 }
