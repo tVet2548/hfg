@@ -43,7 +43,7 @@ export function HardwareView({
       <div>
         <h1 className="text-xl font-bold text-slate-900">Hardware Auto-Adapt &amp; Fallback</h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Supports Intel (including Ivy Bridge Core i5-3475S without AVX2) and AMD Ryzen/FX with automatic WHPX → AEHD → swangle_indirect boot recovery.
+          Supports Intel (including Ivy Bridge Core i5-3475S without AVX2) and AMD Ryzen/FX with automatic WHPX → AEHD → swiftshader_indirect boot recovery.
         </p>
       </div>
 
@@ -158,7 +158,7 @@ export function HardwareView({
             </button>
           </div>
           <p className="text-xs text-slate-600">
-            Simulates first-boot hardware acceleration failure and verifies automatic downgrade to <span className="font-mono">swangle_indirect</span> so Android still boots cleanly.
+            Simulates first-boot hardware acceleration failure and verifies automatic downgrade to <span className="font-mono">swiftshader_indirect</span> so Android still boots cleanly.
           </p>
 
           {bootTest && (

@@ -1,7 +1,7 @@
 export type CpuVendor = 'intel' | 'amd';
 export type GpuVendor = 'nvidia' | 'amd_radeon' | 'intel_integrated' | 'basic';
 export type HypervisorType = 'whpx' | 'aehd' | 'software_fallback';
-export type GpuBackend = 'angle_indirect' | 'host' | 'swangle_indirect';
+export type GpuBackend = 'angle_indirect' | 'host' | 'swangle_indirect' | 'swiftshader_indirect';
 export type HardwareProfile = 'light' | 'balanced' | 'performance';
 
 export interface SimulatedHardwareInput {
@@ -97,7 +97,7 @@ export function evaluateHardware(input: SimulatedHardwareInput): HardwareEvaluat
   const notes: string[] = [];
 
   if (legacyIvyBridgeMode) {
-    notes.push('Phát hiện CPU Intel không AVX2 (Ivy Bridge): kích hoạt cờ tương thích -cpu IvyBridge,-avx2.');
+    notes.push('Phát hiện CPU Intel không AVX2 (Ivy Bridge): tắt Vulkan (-feature -Vulkan) và dùng chế độ tương thích IvyBridge khi chạy phần mềm.');
   }
 
   let recommendedHypervisor: HypervisorType = 'software_fallback';
@@ -110,11 +110,11 @@ export function evaluateHardware(input: SimulatedHardwareInput): HardwareEvaluat
     notes.push('Không phát hiện WHPX/AEHD: dùng Software Fallback để đảm bảo boot được.');
   }
 
-  let recommendedGpuBackend: GpuBackend = 'swangle_indirect';
+  let recommendedGpuBackend: GpuBackend = 'swiftshader_indirect';
   if (input.gpuVendor === 'nvidia' || input.gpuVendor === 'amd_radeon' || input.gpuVendor === 'intel_integrated') {
     recommendedGpuBackend = 'angle_indirect';
   } else {
-    notes.push('Adapter cơ bản: dùng swangle_indirect.');
+    notes.push('Adapter cơ bản: dùng swiftshader_indirect.');
   }
 
   let recommendedProfile: HardwareProfile = 'light';
@@ -124,7 +124,7 @@ export function evaluateHardware(input: SimulatedHardwareInput): HardwareEvaluat
     recommendedProfile = 'balanced';
   }
 
-  const qemuExtraFlags = legacyIvyBridgeMode ? ['-qemu', '-cpu', 'IvyBridge,-avx2'] : [];
+  const qemuExtraFlags = legacyIvyBridgeMode ? ['-feature', '-Vulkan'] : [];
 
   return {
     legacyIvyBridgeMode,
@@ -171,7 +171,7 @@ export function simulateMultiLayerBoot(
     };
   }
 
-  // Layer 1 fails with driver crash -> Layer 2 downgrades GPU to swangle_indirect
+  // Layer 1 fails with driver crash -> Layer 2 downgrades GPU to swiftshader_indirect
   attempts.push({
     layer: 1,
     hypervisor: evalResult.recommendedHypervisor,
@@ -180,11 +180,11 @@ export function simulateMultiLayerBoot(
     outcome: 'driver_error',
   });
 
-  if (evalResult.recommendedGpuBackend !== 'swangle_indirect') {
+  if (evalResult.recommendedGpuBackend !== 'swiftshader_indirect') {
     attempts.push({
       layer: 2,
       hypervisor: evalResult.recommendedHypervisor,
-      gpu: 'swangle_indirect',
+      gpu: 'swiftshader_indirect',
       safeFlags: false,
       outcome: 'ok',
     });
@@ -192,17 +192,17 @@ export function simulateMultiLayerBoot(
       booted: true,
       attempts,
       finalHypervisor: evalResult.recommendedHypervisor,
-      finalGpu: 'swangle_indirect',
+      finalGpu: 'swiftshader_indirect',
       fallbackTriggered: true,
       optimizationHint:
-        'GPU tăng tốc ban đầu gặp lỗi driver; LiteDroid đã tự hạ cấp an toàn sang swangle_indirect để vào màn hình Android. Bạn có thể cập nhật driver GPU hoặc bật lại WHPX sau.',
+        'GPU tăng tốc ban đầu gặp lỗi driver; LiteDroid đã tự hạ cấp an toàn sang swiftshader_indirect để vào màn hình Android. Bạn có thể cập nhật driver GPU hoặc bật lại WHPX sau.',
     };
   }
 
   attempts.push({
     layer: 3,
     hypervisor: 'software_fallback',
-    gpu: 'swangle_indirect',
+    gpu: 'swiftshader_indirect',
     safeFlags: true,
     outcome: 'ok',
   });
@@ -211,8 +211,8 @@ export function simulateMultiLayerBoot(
     booted: true,
     attempts,
     finalHypervisor: 'software_fallback',
-    finalGpu: 'swangle_indirect',
+    finalGpu: 'swiftshader_indirect',
     fallbackTriggered: true,
-    optimizationHint: 'Đã kích hoạt chế độ tương thích toàn phần (-accel off -gpu swangle_indirect).',
+    optimizationHint: 'Đã kích hoạt chế độ tương thích toàn phần (-accel off -gpu swiftshader_indirect).',
   };
 }

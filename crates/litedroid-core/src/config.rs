@@ -35,6 +35,7 @@ pub enum GpuBackend {
     AngleIndirect,
     Host,
     SwangleIndirect,
+    SwiftshaderIndirect,
 }
 
 impl GpuBackend {
@@ -43,6 +44,7 @@ impl GpuBackend {
             Self::AngleIndirect => "angle_indirect",
             Self::Host => "host",
             Self::SwangleIndirect => "swangle_indirect",
+            Self::SwiftshaderIndirect => "swiftshader_indirect",
         }
     }
 
@@ -50,7 +52,8 @@ impl GpuBackend {
         match self {
             Self::AngleIndirect => "ANGLE Direct3D 11 (angle_indirect)",
             Self::Host => "OpenGL Host Native (host)",
-            Self::SwangleIndirect => "SwiftShader Software (swangle_indirect)",
+            Self::SwangleIndirect => "SwANGLE Software (swangle_indirect)",
+            Self::SwiftshaderIndirect => "SwiftShader Software (swiftshader_indirect)",
         }
     }
 }

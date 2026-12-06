@@ -328,11 +328,19 @@ fn main() -> anyhow::Result<()> {
                 if writable {
                     cmd.arg("--writable-system");
                 }
-                let _ = cmd.spawn();
-                running.lock().unwrap().insert(id_str.clone());
-                refresh();
-                if let Some(ui) = ui_weak.upgrade() {
-                    ui.set_status_message(SharedString::from(format!("Launched LiteDroidPlayer for {id_str}")));
+                match cmd.spawn() {
+                    Ok(_) => {
+                        running.lock().unwrap().insert(id_str.clone());
+                        refresh();
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_status_message(SharedString::from(format!("Launched LiteDroidPlayer for {id_str}")));
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_status_message(SharedString::from(format!("Failed launching LiteDroidPlayer: {e}")));
+                        }
+                    }
                 }
                 return;
             }
@@ -398,13 +406,16 @@ fn main() -> anyhow::Result<()> {
                         if writable {
                             cmd.arg("--writable-system");
                         }
-                        let _ = cmd.spawn();
-                        running_inner.lock().unwrap().insert(id_str.clone());
+                        let status_msg = match cmd.spawn() {
+                            Ok(_) => {
+                                running_inner.lock().unwrap().insert(id_str.clone());
+                                format!("SDK ready. Launched LiteDroidPlayer for {id_str}.")
+                            }
+                            Err(e) => format!("SDK downloaded, but failed to start LiteDroidPlayer: {e}"),
+                        };
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = w.upgrade() {
-                                ui.set_status_message(SharedString::from(format!(
-                                    "SDK ready. Launched LiteDroidPlayer for {id_str}."
-                                )));
+                                ui.set_status_message(SharedString::from(status_msg));
                             }
                         });
                     }
@@ -631,9 +642,10 @@ fn main() -> anyhow::Result<()> {
                     if inst.writable_system_mod {
                         cmd.arg("--writable-system");
                     }
-                    let _ = cmd.spawn();
-                    running.lock().unwrap().insert(inst.id);
-                    count += 1;
+                    if cmd.spawn().is_ok() {
+                        running.lock().unwrap().insert(inst.id);
+                        count += 1;
+                    }
                 }
                 refresh();
                 if let Some(ui) = ui_weak.upgrade() {

@@ -111,8 +111,8 @@ pub fn probe_hardware() -> HardwareReport {
             GpuBackend::AngleIndirect
         }
         GpuVendor::MicrosoftBasicOrUnknown => {
-            notes.push("Không nhận diện được GPU tăng tốc; chuyển sang swangle_indirect.".to_string());
-            GpuBackend::SwangleIndirect
+            notes.push("Không nhận diện được GPU tăng tốc; chuyển sang swiftshader_indirect.".to_string());
+            GpuBackend::SwiftshaderIndirect
         }
     };
 

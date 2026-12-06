@@ -315,7 +315,8 @@ impl InstanceManager {
     }
 
     /// Writes `<instances_dir>/<id>.ini` so `emulator.exe -avd <id>` with
-    /// `ANDROID_AVD_HOME=<instances_dir>` can resolve the AVD directory on Windows.
+    /// `ANDROID_AVD_HOME=<instances_dir>` can resolve the AVD directory on Windows,
+    /// and ensures `config.ini` contains required AOSP keys.
     pub fn ensure_avd_ini(&self, info: &InstanceInfo) -> Result<()> {
         let dir = self.paths.instances_dir.join(&info.id);
         let ini_path = self.paths.instances_dir.join(format!("{}.ini", info.id));
@@ -329,10 +330,25 @@ impl InstanceManager {
             api = info.android_version.api_level(),
         );
         fs::write(ini_path, avd_ini)?;
+
+        let cfg_path = dir.join("config.ini");
+        let needs_cfg_heal = match fs::read_to_string(&cfg_path) {
+            Ok(raw) => !raw.contains("disk.dataPartition.size") || !raw.contains("abi.type="),
+            Err(_) => true,
+        };
+        if needs_cfg_heal {
+            self.write_avd_config_only(&dir, info)?;
+        }
         Ok(())
     }
 
     fn write_avd_config(&self, dir: &Path, info: &InstanceInfo) -> Result<()> {
+        self.write_avd_config_only(dir, info)?;
+        self.ensure_avd_ini(info)?;
+        Ok(())
+    }
+
+    fn write_avd_config_only(&self, dir: &Path, info: &InstanceInfo) -> Result<()> {
         let (width, height) = info
             .resolution
             .split_once('x')
@@ -340,7 +356,9 @@ impl InstanceManager {
         let sys_img_rel = info.android_version.system_image_id().replace(';', "/");
         let config_ini = format!(
             "AvdId={id}\n\
+             abi.type=x86_64\n\
              avd.ini.displayname={name}\n\
+             disk.dataPartition.size=4096M\n\
              hw.cpu.arch=x86_64\n\
              hw.cpu.ncore={cores}\n\
              hw.ramSize={ram}\n\
@@ -348,8 +366,16 @@ impl InstanceManager {
              hw.lcd.height={height}\n\
              hw.lcd.density={dpi}\n\
              hw.gpu.enabled=yes\n\
+             hw.gpu.mode=auto\n\
+             hw.keyboard=yes\n\
+             hw.mainKeys=no\n\
              image.sysdir.1={sys_img_rel}/\n\
              PlayStore.enabled=false\n\
+             sdcard.size=512M\n\
+             skin.dynamic=yes\n\
+             skin.name={width}x{height}\n\
+             tag.display=Default Android System Image\n\
+             tag.id=default\n\
              vm.heapSize=512\n",
             id = info.id,
             name = info.name,
@@ -358,7 +384,6 @@ impl InstanceManager {
             dpi = info.dpi,
         );
         fs::write(dir.join("config.ini"), config_ini)?;
-        self.ensure_avd_ini(info)?;
         Ok(())
     }
 }

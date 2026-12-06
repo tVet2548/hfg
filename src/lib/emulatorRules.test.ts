@@ -20,18 +20,18 @@ test('Ivy Bridge i5-3475S enables non-AVX2 compatibility and AEHD fallback', () 
   const ivy = HARDWARE_PROFILES.find((p) => p.id === 'intel_ivy_bridge')!;
   const evalRes = evaluateHardware(ivy);
   assert.equal(evalRes.legacyIvyBridgeMode, true);
-  assert.deepEqual(evalRes.qemuExtraFlags, ['-qemu', '-cpu', 'IvyBridge,-avx2']);
+  assert.deepEqual(evalRes.qemuExtraFlags, ['-feature', '-Vulkan']);
   assert.equal(evalRes.recommendedHypervisor, 'aehd');
   assert.equal(evalRes.recommendedProfile, 'balanced');
 });
 
-test('Multi-layer boot fallback recovers from first-boot GPU crash into swangle_indirect', () => {
+test('Multi-layer boot fallback recovers from first-boot GPU crash into swiftshader_indirect', () => {
   const ivy = HARDWARE_PROFILES.find((p) => p.id === 'intel_ivy_bridge')!;
   const evalRes = evaluateHardware(ivy);
   const boot = simulateMultiLayerBoot(evalRes, true);
   assert.equal(boot.booted, true);
   assert.equal(boot.fallbackTriggered, true);
-  assert.equal(boot.finalGpu, 'swangle_indirect');
+  assert.equal(boot.finalGpu, 'swiftshader_indirect');
   assert.equal(boot.attempts.length, 2);
 });
 

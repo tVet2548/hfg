@@ -80,10 +80,13 @@ fn main() -> anyhow::Result<()> {
 
             if let Some(hwnd) = parent_hwnd {
                 let pid = outcome.pid;
+                let scale = player.window().scale_factor();
+                let top_bar_px = (32.0 * scale).round() as i32;
+                let sidebar_px = (74.0 * scale).round() as i32;
                 std::thread::spawn(move || {
-                    for _ in 0..20 {
+                    for _ in 0..30 {
                         std::thread::sleep(std::time::Duration::from_millis(500));
-                        if embed_child_hwnd(hwnd, pid, 940, 588) {
+                        if embed_child_hwnd(hwnd, pid, top_bar_px, sidebar_px) {
                             break;
                         }
                     }
@@ -253,7 +256,28 @@ fn main() -> anyhow::Result<()> {
 
     player.run()?;
     if let Some(ref mut child) = child_opt {
-        let _ = child.kill();
+        let pid = child.id();
+        let _ = adb.run(&serial, &["emu", "kill"]);
+        let mut exited = false;
+        for _ in 0..12 {
+            if let Ok(Some(_)) = child.try_wait() {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        if !exited {
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+            }
+            let _ = child.kill();
+        }
     }
     Ok(())
 }

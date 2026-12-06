@@ -15,11 +15,14 @@ impl AdbClient {
 
     pub fn run(&self, serial: &str, args: &[&str]) -> Result<String> {
         let adb = self.paths.adb_exe();
-        let output = Command::new(&adb)
-            .arg("-s")
-            .arg(serial)
-            .args(args)
-            .output()?;
+        let mut cmd = Command::new(&adb);
+        cmd.arg("-s").arg(serial).args(args);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let output = cmd.output()?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(anyhow!("adb {:?} failed: {}", args, stderr.trim()));
